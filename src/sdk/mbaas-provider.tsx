@@ -2,13 +2,18 @@
 
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 
-import { AnalyticsSdk, AuthSdk, CoreSdk, PushSdk } from 'baas-web-sdk';
+import { AnalyticsSdk, AuthSdk, CoreSdk, CrashlyticsSdk, PushSdk } from 'baas-web-sdk';
+import { usePathname } from 'next/navigation';
+import { panelEnabled, readSettings, sdkConfig } from '@/app/crashlytics/settings';
 
 import { MBAAS_CONFIG_CHANGED_EVENT, readMbaasConfig } from './mbaas-config-storage';
 import { installMbaasFetchProxy } from './mbaas-fetch-proxy';
 
 type MbaasSdkContextValue = {
 	core: CoreSdk | null;
+	crashes: CrashlyticsSdk | null;
+	crashError: string;
+	stopCrashTest: () => void;
 	auth: AuthSdk | null;
 	push: PushSdk | null;
 	analytics: AnalyticsSdk | null;
@@ -56,6 +61,29 @@ export function MbaasProvider({ children }: Readonly<{ children: React.ReactNode
 
 	const auth = useMemo(() => (core ? new AuthSdk(core) : null), [core]);
 	const push = useMemo(() => (core ? new PushSdk(core) : null), [core]);
+
+	const pathname = usePathname();
+	const [crashTestStarted, setCrashTestStarted] = useState(false);
+	const [crashSession, setCrashSession] = useState<{ core: CoreSdk; sdk: CrashlyticsSdk } | null>(null);
+	const [crashError, setCrashError] = useState('');
+	useEffect(() => {
+		if (panelEnabled && pathname === '/crashlytics') setCrashTestStarted(true);
+	}, [pathname]);
+
+	useEffect(() => {
+		setCrashError('');
+		if (!crashTestStarted || !core?.isCrashlyticsConfigured()) return;
+		try {
+			const sdk = new CrashlyticsSdk(core, sdkConfig(readSettings()));
+			setCrashSession({ core, sdk });
+			return () => {
+				sdk.destroy();
+				setCrashSession(null);
+			};
+		} catch (error) {
+			setCrashError(error instanceof Error ? error.message : String(error));
+		}
+	}, [core, crashTestStarted]);
 
 	useEffect(() => {
 		if (!core || !isInitialized || typeof window === 'undefined') return;
@@ -123,6 +151,9 @@ export function MbaasProvider({ children }: Readonly<{ children: React.ReactNode
 	const value = useMemo<MbaasSdkContextValue>(
 		() => ({
 			core,
+			crashes: crashSession?.core === core ? crashSession?.sdk ?? null : null,
+			crashError,
+			stopCrashTest: () => setCrashTestStarted(false),
 			auth,
 			push,
 			analytics,
@@ -135,6 +166,8 @@ export function MbaasProvider({ children }: Readonly<{ children: React.ReactNode
 		}),
 		[
 			analytics,
+			crashSession,
+			crashError,
 			auth,
 			core,
 			initializationError,

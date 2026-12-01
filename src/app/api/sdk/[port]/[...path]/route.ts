@@ -1,6 +1,6 @@
 import type { NextRequest } from 'next/server';
 
-const ALLOWED_PORTS = new Set(['7078', '8060', '8075']);
+const ALLOWED_PORTS = new Set(['7078', '8060', '8075', '8070']);
 const REQUEST_HEADERS = ['accept', 'content-type', 'authorization', 'x-api-key'] as const;
 const RESPONSE_HEADERS = [
 	'cache-control',
@@ -9,6 +9,7 @@ const RESPONSE_HEADERS = [
 	'content-type',
 	'etag',
 	'location',
+	'retry-after',
 ] as const;
 
 const isProxyEnabled = () => process.env.NEXT_PUBLIC_USE_SDK_PROXY === 'true';

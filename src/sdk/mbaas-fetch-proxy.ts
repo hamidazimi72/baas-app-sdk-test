@@ -1,6 +1,6 @@
 'use client';
 
-const SDK_HTTP_PORTS = new Set(['7078', '8060', '8075']);
+const SDK_HTTP_PORTS = new Set(['7078', '8060', '8075', '8070']);
 const ORIGINAL_FETCH_KEY = Symbol.for('mbaas.original-fetch');
 
 type WindowWithOriginalFetch = Window & typeof globalThis & {
