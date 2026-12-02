@@ -39,14 +39,14 @@ export default function OptionsPanel() {
 						/>
 					</label>
 				))}
-				{(['autoCapture', 'treatUnhandledAsFatal'] as const).map((key) => (
+				{(['autoCapture'] as const).map((key) => (
 					<label key={key} className='flex items-center gap-2 text-sm'>
 						<input
 							type='checkbox'
 							checked={settings[key]}
 							onChange={(e) => setSettings({ ...settings, [key]: e.target.checked })}
 						/>
-						{key === 'autoCapture' ? 'ثبت خودکار خطاهای مرورگر' : 'طبقه‌بندی خطاهای خودکار به‌عنوان fatal'}
+						ثبت خودکار خطاهای مدیریت‌نشدهٔ مرورگر
 					</label>
 				))}
 				{(['ignore', 'allow'] as const).map((key) => (

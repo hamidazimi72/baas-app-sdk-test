@@ -1,83 +1,111 @@
 'use client';
 
-import { useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import Script from 'next/script';
 import { notFound } from 'next/navigation';
 import type { CrashlyticsSdk } from 'baas-web-sdk';
 import { useMbaasSdk } from '@/sdk';
-import LabPanel from './lab-panel';
 import OptionsPanel from './options-panel';
 import { readQueue } from './queue';
-import { fixturePath, panelEnabled } from './settings';
+import type { QueueSnapshot } from './queue';
+import { fixturePath, panelEnabled, readSettings } from './settings';
 
-type BrowserCase = 'window' | 'promise' | 'ignored';
+type BrowserCase = 'window' | 'promise';
 declare global {
 	interface Window {
-		runCrashlyticsBrowserTest?: (test: BrowserCase) => void;
+		runCrashlyticsBrowserTest?: (test: BrowserCase) => number | undefined;
 	}
 }
 
-function subscribeConsent(update: () => void) {
-	window.addEventListener('storage', update);
-	window.addEventListener('crash-panel-consent', update);
-	return () => {
-		window.removeEventListener('storage', update);
-		window.removeEventListener('crash-panel-consent', update);
-	};
-}
-
-function Panel({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
+function Section({ title, description, children }: { title: string; description: string; children: ReactNode }) {
 	return (
-		<section className='space-y-3 rounded-xl bg-surface-primary p-5 shadow-sm'>
-			<h2 className='text-lg font-semibold'>{title}</h2>
-			<p className='text-sm leading-6 text-text-secondary'>{hint}</p>
-			<div className='flex flex-wrap items-end gap-2'>{children}</div>
+		<section className='space-y-4 rounded-xl bg-surface-primary p-5 shadow-sm'>
+			<div className='space-y-1'>
+				<h2 className='text-lg font-semibold'>{title}</h2>
+				<p className='text-sm leading-6 text-text-secondary'>{description}</p>
+			</div>
+			{children}
 		</section>
 	);
 }
 
-function Action({ children, onClick, disabled }: { children: ReactNode; onClick: () => void; disabled?: boolean }) {
+function Button({
+	children,
+	onClick,
+	disabled,
+	primary = false,
+}: {
+	children: ReactNode;
+	onClick: () => void;
+	disabled?: boolean;
+	primary?: boolean;
+}) {
 	return (
 		<button
 			type='button'
 			disabled={disabled}
 			onClick={onClick}
-			className='rounded-md border border-divider/50 px-3 py-2 text-sm font-medium hover:bg-surface-secondary disabled:cursor-not-allowed disabled:opacity-45'
+			className={`rounded-md border px-3 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-45 ${
+				primary
+					? 'border-primary bg-primary text-white hover:opacity-90'
+					: 'border-divider/50 hover:bg-surface-secondary'
+			}`}
 		>
 			{children}
 		</button>
 	);
 }
 
-function LivePanel({ apiKey }: { apiKey: string }) {
-	const { crashes, core, crashError, initializationError, isInitialized, stopCrashTest } = useMbaasSdk();
-	const consent = useSyncExternalStore(
-		subscribeConsent,
-		() => {
-			if (!apiKey) return null;
-			try {
-				return localStorage.getItem('mbaas:crashlytics:' + apiKey + ':consent') !== 'off';
-			} catch {
-				return null;
-			}
-		},
-		() => null,
-	);
-	const [message, setMessage] = useState('');
+export default function CrashlyticsPage() {
+	const { core, crashes, crashError, isInitialized, initializationError } = useMbaasSdk();
+	const [enabled, setEnabled] = useState<boolean | null>(null);
+	const [fixtureReady, setFixtureReady] = useState(false);
+	const [autoCapture, setAutoCapture] = useState(true);
 	const [busy, setBusy] = useState(false);
-	const [scriptReady, setScriptReady] = useState(false);
-	const [snapshot, setSnapshot] = useState<Awaited<ReturnType<typeof readQueue>> | null>(null);
-	const [customKey, setCustomKey] = useState('test_screen');
-	const [customValue, setCustomValue] = useState('crash-panel');
-	const [valueType, setValueType] = useState('string');
-	const [log, setLog] = useState('Starting manual Crashlytics test');
-	const [user, setUser] = useState('test-user-001');
-	const waiting = busy || !crashes;
-	const blocked = waiting || consent !== true;
+	const [batchRunning, setBatchRunning] = useState(false);
+	const [batchProgress, setBatchProgress] = useState(0);
+	const [message, setMessage] = useState('');
+	const [manualMessage, setManualMessage] = useState('نمونه خطای دستی Crashlytics');
+	const [fatal, setFatal] = useState(true);
+	const [queue, setQueue] = useState<QueueSnapshot | null>(null);
+	const [queueError, setQueueError] = useState('');
+	const batchRunId = useRef(0);
 
-	async function perform(operation: (sdk: CrashlyticsSdk) => string | Promise<string>) {
+	useEffect(() => {
+		try {
+			setAutoCapture(readSettings().autoCapture);
+		} catch {
+			setAutoCapture(true);
+		}
+	}, []);
+
+	useEffect(() => {
+		let active = true;
+		if (!crashes) {
+			setEnabled(null);
+			return;
+		}
+		void readQueue()
+			.then((snapshot) => {
+				if (!active) return;
+				setQueue(snapshot);
+				setEnabled(snapshot.collectionEnabled);
+			})
+			.catch((error: unknown) => {
+				if (!active) return;
+				setQueueError(error instanceof Error ? error.message : String(error));
+			});
+		return () => {
+			active = false;
+		};
+	}, [crashes]);
+
+	if (!panelEnabled) notFound();
+
+	const unavailable = !crashes || busy || enabled !== true;
+	async function perform(operation: (sdk: CrashlyticsSdk) => Promise<string> | string) {
 		if (!crashes || busy) return;
 		setBusy(true);
 		try {
@@ -88,437 +116,386 @@ function LivePanel({ apiKey }: { apiKey: string }) {
 			setBusy(false);
 		}
 	}
-	function toggle(enabled: boolean) {
-		void perform(async (sdk) => {
-			await sdk.setCrashCollectionEnabled(enabled);
-			window.dispatchEvent(new Event('crash-panel-consent'));
-			setSnapshot(null);
-			return enabled ? 'جمع‌آوری روشن شد.' : 'جمع‌آوری خاموش شد. صف و زمینهٔ موقت پاک شدند.';
-		});
-	}
-	function browserTest(test: BrowserCase) {
-		window.runCrashlyticsBrowserTest?.(test);
-		setMessage('خطای مرورگر ایجاد شد. Console و با توجه به فیلترها و رضایت، صف یا Network را بررسی کنید.');
-	}
-	async function inspectQueue() {
+	async function toggleCollection(next: boolean) {
+		if (!crashes || busy) return;
 		setBusy(true);
+		setMessage(next ? 'در حال فعال‌کردن دریافت خطا…' : 'در حال غیرفعال‌کردن و پاک‌کردن صف…');
 		try {
-			setSnapshot(await readQueue(apiKey));
-			setMessage('وضعیت فعلی صف خوانده شد.');
+			await crashes.setCrashCollectionEnabled(next);
+			setEnabled(next);
+			setQueue(await readQueue());
+			setMessage(
+				next
+					? 'دریافت و ثبت خطا فعال شد. تنظیمات زمینه را دوباره اعمال کنید.'
+					: 'دریافت خطا غیرفعال شد و صف و زمینهٔ موقت پاک شدند.',
+			);
 		} catch (error) {
-			setMessage(String(error));
+			setMessage(error instanceof Error ? error.message : String(error));
 		} finally {
 			setBusy(false);
 		}
 	}
-	const inputClass = 'block w-full rounded-md border border-divider/50 px-2 py-1.5';
+	async function inspectQueue() {
+		if (busy) return;
+		setBusy(true);
+		setQueueError('');
+		try {
+			const snapshot = await readQueue();
+			setQueue(snapshot);
+			setEnabled(snapshot.collectionEnabled);
+			setMessage('صف محلی خوانده شد.');
+		} catch (error) {
+			setQueueError(error instanceof Error ? error.message : String(error));
+		} finally {
+			setBusy(false);
+		}
+	}
+	async function triggerAutomaticError(test: BrowserCase) {
+		if (!crashes || busy || enabled !== true || !fixtureReady || !autoCapture) return false;
+		setBusy(true);
+		setQueueError('');
+		try {
+			const before = await readQueue();
+			const previousIds = new Set(before.reports.map(({ report }) => report.crash_id));
+			const waitingAutomaticBefore = before.reports.filter(
+				({ report, attempts }) => !report.handled && attempts === 0,
+			).length;
+			const index = window.runCrashlyticsBrowserTest?.(test);
+			await new Promise((resolve) => window.setTimeout(resolve, 500));
+			const after = await readQueue();
+			setQueue(after);
+			setEnabled(after.collectionEnabled);
+			const added = after.reports.some(({ report }) => !previousIds.has(report.crash_id));
+			const waitingAutomaticAfter = after.reports.filter(
+				({ report, attempts }) => !report.handled && attempts === 0,
+			).length;
+			const reachedAutomaticThreshold = waitingAutomaticBefore < 5 && waitingAutomaticAfter >= 5;
+			const sentAtAutomaticThreshold = waitingAutomaticBefore >= 4 && after.reports.length === 0;
+			const accepted = added || reachedAutomaticThreshold || sentAtAutomaticThreshold;
+			setMessage(
+				accepted
+					? sentAtAutomaticThreshold
+						? `خطای خودکار ${index ?? ''} آستانهٔ ۵ گزارش را کامل کرد و ارسال خودکار شروع شد.`
+						: `خطای خودکار ${index ?? ''} ثبت شد؛ ${after.reports.length} گزارش در صف است.`
+					: 'گزارش تازه‌ای به صف اضافه نشد. SDK خطای تکراری تا ۱۰ ثانیه یا بیش از ۱۰ گزارش در ۱۰ ثانیه را رد می‌کند؛ فیلترهای ثبت خودکار را هم بررسی کنید.',
+			);
+			return accepted;
+		} catch (error) {
+			setMessage(error instanceof Error ? error.message : String(error));
+			return false;
+		} finally {
+			setBusy(false);
+		}
+	}
+	async function runAutomaticBatch() {
+		if (batchRunning || !crashes || enabled !== true || !autoCapture || !fixtureReady) return;
+		try {
+			const startingQueue = await readQueue();
+			setQueue(startingQueue);
+			if (startingQueue.reports.length > 0) {
+				setMessage(
+					'برای آزمون دقیق آستانهٔ ۵ خطای خودکار، ابتدا صف را خالی کنید؛ خاموش‌کردن و دوباره روشن‌کردن دریافت خطا صف را پاک می‌کند.',
+				);
+				return;
+			}
+		} catch (error) {
+			setMessage(error instanceof Error ? error.message : String(error));
+			return;
+		}
+		const runId = batchRunId.current + 1;
+		batchRunId.current = runId;
+		setBatchRunning(true);
+		setBatchProgress(0);
+		let added = 0;
+		try {
+			for (let index = 0; index < 5; index++) {
+				if (batchRunId.current !== runId) return;
+				const accepted = await triggerAutomaticError('window');
+				if (!accepted) break;
+				added++;
+				setBatchProgress(added);
+				if (added < 5) await new Promise((resolve) => window.setTimeout(resolve, 1_500));
+			}
+			if (batchRunId.current === runId) {
+				setMessage(
+					added === 5
+						? '۵ خطای خودکار یکتا ساخته شد. SDK با رسیدن به آستانه، ارسال خودکار را شروع می‌کند؛ پاسخ و درخواست را در Network بررسی کنید.'
+						: `${added} خطای خودکار از ۵ خطا ثبت شد. اجرا به‌خاطر محدودیت SDK یا فیلتر ثبت خودکار متوقف شد.`,
+				);
+			}
+		} finally {
+			if (batchRunId.current === runId) setBatchRunning(false);
+		}
+	}
+	function stopAutomaticBatch() {
+		batchRunId.current++;
+		setBatchRunning(false);
+		setMessage(`اجرای دسته متوقف شد؛ ${batchProgress} خطا تا اینجا ثبت شده است.`);
+	}
+	function recordManualError() {
+		if (!crashes || busy || batchRunning || enabled !== true || !manualMessage.trim()) return;
+		const previousIds = new Set((queue?.reports ?? []).map(({ report }) => report.crash_id));
+		void crashes.recordException(new Error(manualMessage.trim()), { fatal });
+		setMessage(`خطای دستی (${fatal ? 'fatal' : 'non-fatal'}) ثبت شد و تلاش فوری برای ارسال آغاز شد.`);
+		window.setTimeout(() => {
+			void readQueue()
+				.then((snapshot) => {
+					setQueue(snapshot);
+					setEnabled(snapshot.collectionEnabled);
+					const queued = snapshot.reports.some(({ report }) => !previousIds.has(report.crash_id));
+					setMessage(
+						queued
+							? 'گزارش دستی هنوز در صف است؛ ارسال ناموفق بود یا شبکه در دسترس نیست.'
+							: 'پس از تلاش فوری، گزارش در صف نماند؛ ممکن است ارسال شده باشد یا محافظت تکرار/محدودیت نرخ آن را رد کرده باشد.',
+					);
+				})
+				.catch((error: unknown) => setMessage(error instanceof Error ? error.message : String(error)));
+		}, 500);
+	}
+
 	return (
 		<>
 			<Script
 				src={fixturePath}
-				onReady={() => setScriptReady(true)}
-				onError={() => setMessage('بارگذاری فایل خطاهای مرورگر ناموفق بود.')}
+				onReady={() => setFixtureReady(true)}
+				onError={() => setMessage('فایل تولید خطای مرورگر بارگذاری نشد.')}
 			/>
-			<div className='flex flex-wrap items-center justify-between gap-3 rounded-xl border border-divider/40 bg-surface-primary p-4 text-sm'>
-				<p>
-					{!core
-						? 'برای تست با سرویس، API Key وب را وارد کنید.'
-						: crashError ||
-							(!core.isCrashlyticsConfigured()
-								? 'آدرس Crashlytics در build این SDK تنظیم نشده است.'
-								: crashes
-									? 'نمونهٔ Crashlytics فعال است.'
-									: 'نمونهٔ Crashlytics فعال نیست.')}
-					{core &&
-						(initializationError
-							? ' راه‌اندازی Core ناموفق بود. وضعیت توکن را بررسی کنید.'
-							: isInitialized
-								? ' Core آماده است.'
-								: ' در انتظار راه‌اندازی Core. ثبت محلی پیش از دریافت توکن ممکن است.')}
-					{consent !== null && ` جمع‌آوری ${consent ? 'روشن' : 'خاموش'} است.`}
-				</p>
-				<Link href='/config' className='text-primary underline'>
-					تنظیم API Key
-				</Link>
-			</div>
-			<div role='status' aria-live='polite' className='text-sm text-text-primary'>
-				{message}
-			</div>
-			<div className='grid gap-4 md:grid-cols-2'>
-				<Panel
-					title='ثبت دستی'
-					hint='گزارش دستی با handled=true و mechanism=manual ساخته می‌شود. گزارش fatal تا بارگذاری بعدی در صف می‌ماند.'
-				>
-					<Action
-						disabled={blocked}
-						onClick={() =>
-							void perform(async (sdk) => {
-								await sdk.recordException(new Error('Manual non-fatal'), { customKeys: { test_case: 'manual' } });
-								return 'ثبت دستی فراخوانی شد. ارسال non-fatal با تأخیر کوتاه زمان‌بندی می‌شود.';
-							})
-						}
-					>
-						ثبت non-fatal
-					</Action>
-					<Action
-						disabled={blocked}
-						onClick={() =>
-							void perform(async (sdk) => {
-								await sdk.recordException(new Error('Manual fatal'), {
-									fatal: true,
-									customKeys: { test_case: 'fatal' },
-								});
-								return 'ثبت fatal فراخوانی شد. صف را بخوانید، سپس صفحه را بارگذاری مجدد کنید.';
-							})
-						}
-					>
-						ثبت fatal
-					</Action>
-					<Action
-						disabled={blocked}
-						onClick={() =>
-							void perform(async (sdk) => {
-								await sdk.recordException(new TypeError('Batch A'));
-								await sdk.recordException(new RangeError('Batch B'));
-								await sdk.flush();
-								return 'دو گزارش متفاوت ثبت و flush فراخوانی شد. مسیر batch را در Network بررسی کنید.';
-							})
-						}
-					>
-						آزمایش batch
-					</Action>
-				</Panel>
-				<Panel
-					title='خطاهای خودکار مرورگر'
-					hint='این دکمه‌ها خطای واقعی تولید می‌کنند. در حالت توسعه ممکن است پنجرهٔ خطای Next.js باز شود. برای تست فیلتر پیام، ResizeObserver loop را در ignoreErrors وارد کنید.'
-				>
-					{(['window', 'promise', 'ignored'] as const).map((test, i) => (
-						<Action key={test} disabled={waiting || !scriptReady} onClick={() => browserTest(test)}>
-							{['خطای window.error', 'Promise ردشده', 'خطای ResizeObserver'][i]}
-						</Action>
-					))}
-					<Action
-						disabled={waiting}
-						onClick={() => {
-							window.dispatchEvent(new ErrorEvent('error', { message: 'Script error.' }));
-							setMessage('رویداد Script error. بدون فایل و شیء خطا فرستاده شد. انتظار می‌رود گزارشی ساخته نشود.');
-						}}
-					>
-						منبع نامعلوم
-					</Action>
-				</Panel>
-				<Panel
-					title='رضایت و چرخهٔ عمر'
-					hint='خاموش‌کردن جمع‌آوری صف همین API Key و زمینهٔ موقت را پاک می‌کند. توقف نمونه شنونده‌ها را آزاد می‌کند. برای شروع دوباره، صفحه را بارگذاری مجدد کنید.'
-				>
-					<Action disabled={waiting || consent !== true} onClick={() => toggle(false)}>
-						خاموش‌کردن جمع‌آوری
-					</Action>
-					<Action disabled={waiting || consent !== false} onClick={() => toggle(true)}>
-						روشن‌کردن جمع‌آوری
-					</Action>
-					<Action
-						disabled={waiting || consent !== false}
-						onClick={() =>
-							void perform(async (sdk) => {
-								await sdk.recordException(new Error('Consent off probe'));
-								await sdk.flush();
-								return 'ثبت با رضایت خاموش آزمایش شد. انتظار می‌رود صف خالی بماند و درخواستی ایجاد نشود.';
-							})
-						}
-					>
-						آزمایش ثبت هنگام خاموشی
-					</Action>
-					<Action
-						disabled={waiting}
-						onClick={() => {
-							stopCrashTest();
-							setMessage('نمونه متوقف شد.');
-						}}
-					>
-						توقف نمونه
-					</Action>
-					<Action disabled={busy} onClick={() => window.location.reload()}>
-						بارگذاری مجدد
-					</Action>
-				</Panel>
-				<Panel
-					title='صف و ارسال'
-					hint='برای تست آفلاین، پس از آماده‌شدن Core در DevTools حالت Offline را انتخاب کنید، خطا ثبت کنید و صف را بخوانید. با Online شدن، SDK دوباره برای ارسال اقدام می‌کند.'
-				>
-					<Action
-						disabled={blocked}
-						onClick={() =>
-							void perform(async (sdk) => {
-								await sdk.flush();
-								return 'تلاش ارسال گزارش‌های آماده تمام شد. پذیرش سرور را با پاسخ 200 در Network بررسی کنید.';
-							})
-						}
-					>
-						ارسال گزارش‌های آماده (flush)
-					</Action>
-					<Action disabled={!apiKey || busy} onClick={() => void inspectQueue()}>
-						خواندن صف IndexedDB
-					</Action>
-					{snapshot && (
-						<div className='w-full text-sm'>
-							<p>
-								در صف {snapshot.reports.length} · حذف‌شده {snapshot.dropped}
-							</p>
-							<ul className='max-h-44 overflow-auto'>
-								{snapshot.reports.map(({ report, attempts, nextAttempt }) => (
-									<li key={report.crash_id}>
-										<bdi>
-											{report.mechanism} · {report.fatal ? 'fatal' : 'non-fatal'}
-										</bdi>{' '}
-										· تعداد تلاش {attempts}
-										{nextAttempt > 0 && ` · تلاش بعدی ${new Date(nextAttempt).toLocaleTimeString('fa-IR')}`}
-									</li>
-								))}
-							</ul>
+			<main className='min-h-screen bg-surface-secondary p-4 text-text-primary md:p-8'>
+				<div className='mx-auto max-w-5xl space-y-5'>
+					<header className='flex flex-wrap items-center justify-between gap-4'>
+						<div>
+							<p className='text-sm text-text-secondary'>محیط توسعهٔ SDK</p>
+							<h1 className='text-2xl font-semibold'>Crashlytics</h1>
 						</div>
-					)}
-				</Panel>
-			</div>
-			<Panel
-				title='زمینهٔ گزارش'
-				hint='از دادهٔ ساختگی استفاده کنید. برای بررسی پاک‌شدن هویت، یک گزارش fatal با شناسه بسازید، شناسه را پاک کنید و پس از بارگذاری مجدد payload را ببینید.'
-			>
-				<div className='grid w-full gap-4 text-sm sm:grid-cols-2'>
-					<div className='space-y-2'>
-						<label>
-							شناسهٔ کاربر آزمایشی
-							<input
-								className={inputClass}
-								dir='ltr'
-								value={user}
-								maxLength={128}
-								onChange={(e) => setUser(e.target.value)}
-							/>
-						</label>
-						<Action
-							disabled={blocked || !user.trim()}
-							onClick={() =>
-								void perform((sdk) => {
-									sdk.setUserId(user);
-									return 'شناسه برای گزارش‌های بعدی تنظیم شد.';
-								})
-							}
-						>
-							تنظیم شناسه
-						</Action>
-						<Action
-							disabled={blocked}
-							onClick={() =>
-								void perform(async (sdk) => {
-									await sdk.clearUserId();
-									return 'پاک‌سازی شناسه از طریق Core مشترک انجام شد.';
-								})
-							}
-						>
-							پاک‌کردن شناسه
-						</Action>
-					</div>
-					<div className='space-y-2'>
-						<label>
-							متن log
-							<input className={inputClass} value={log} onChange={(e) => setLog(e.target.value)} />
-						</label>
-						<Action
-							disabled={blocked || !log.trim()}
-							onClick={() =>
-								void perform((sdk) => {
-									sdk.log(log);
-									return 'log به SDK داده شد. گزارش بعدی را بررسی کنید.';
-								})
-							}
-						>
-							افزودن log
-						</Action>
-					</div>
-					<div className='flex flex-wrap items-end gap-2 sm:col-span-2'>
-						<label>
-							کلید
-							<input
-								className={inputClass}
-								dir='ltr'
-								value={customKey}
-								onChange={(e) => setCustomKey(e.target.value)}
-							/>
-						</label>
-						<label>
-							نوع
-							<select
-								className={inputClass}
-								value={valueType}
-								onChange={(e) => {
-									setValueType(e.target.value);
-									setCustomValue(
-										e.target.value === 'boolean' ? 'true' : e.target.value === 'number' ? '1' : 'crash-panel',
-									);
-								}}
-							>
-								{['string', 'number', 'boolean'].map((t) => (
-									<option key={t}>{t}</option>
-								))}
-							</select>
-						</label>
-						<label>
-							مقدار
-							{valueType === 'boolean' ? (
-								<select className={inputClass} value={customValue} onChange={(e) => setCustomValue(e.target.value)}>
-									<option>true</option>
-									<option>false</option>
-								</select>
-							) : (
-								<input
-									className={inputClass}
-									dir='ltr'
-									value={customValue}
-									onChange={(e) => setCustomValue(e.target.value)}
-								/>
-							)}
-						</label>
-						<Action
-							disabled={blocked || !customKey.trim()}
-							onClick={() =>
-								void perform((sdk) => {
-									if (valueType === 'number' && (!customValue.trim() || !Number.isFinite(Number(customValue))))
-										throw new Error('عدد متناهی وارد کنید.');
-									sdk.setCustomKey(
-										customKey,
-										valueType === 'boolean'
-											? customValue === 'true'
-											: valueType === 'number'
-												? Number(customValue)
-												: customValue,
-									);
-									return 'کلید به SDK داده شد. custom_keys گزارش بعدی را بررسی کنید.';
-								})
-							}
-						>
-							افزودن کلید
-						</Action>
-					</div>
-				</div>
-			</Panel>
-			<OptionsPanel />
-		</>
-	);
-}
+						<Link href='/' className='text-sm text-primary underline'>
+							صفحهٔ اصلی
+						</Link>
+					</header>
 
-export default function CrashlyticsPage() {
-	const { core } = useMbaasSdk();
-	if (!panelEnabled) notFound();
-	return (
-		<main className='min-h-screen bg-surface-secondary p-4 text-text-primary md:p-8'>
-			<div className='mx-auto max-w-5xl space-y-4'>
-				<header className='flex items-center justify-between gap-4'>
-					<h1 className='text-2xl font-semibold'>آزمایش Crashlytics</h1>
-					<Link href='/' className='text-sm text-primary underline'>
-						صفحهٔ اصلی
-					</Link>
-				</header>
-				<LivePanel key={core?.apiKey ?? ''} apiKey={core?.apiKey ?? ''} />
-				<LabPanel />
-				<details className='rounded-xl bg-surface-primary p-5 text-sm shadow-sm'>
-					<summary className='cursor-pointer font-semibold'>بررسی نتیجه در DevTools</summary>
-					<p className='mt-3 leading-6'>
-						برای ارسال واقعی، سرویس Crashlytics باید برای اپ فعال باشد و SDK نصب‌شده با
-						<code dir='ltr'> SDK_CRASHLYTICS_BASE_URL </code>
-						در زمان build خودش ساخته شده باشد. این endpoint را در config صفحه یا env برنامه وارد نکنید. API Key وب
-						برای کلاینت است و نباید با کلید محرمانهٔ سمت سرور جایگزین شود یا به‌عنوان secret تلقی شود. Core مشترک
-						برنامه Installation Token را می‌سازد. Crashlytics دستگاه را ثبت نمی‌کند. اگر init مربوط به Core شکست
-						بخورد، گزارش‌ها تا آماده‌شدن توکن محلی صف می‌شوند.
-					</p>
-					<ul className='mt-3 list-disc space-y-2 pr-5 leading-6'>
-						<li>
-							در Network گزینهٔ Preserve log را روشن کنید. یک گزارش به POST /api/v1/crashes و چند گزارش آماده به /batch
-							می‌روند. وجود Authorization: Bearer را بررسی کنید. پاسخ دقیق 200 یعنی backend گزارش را پذیرفته و در صف
-							پردازش قرار داده است.
-						</li>
-						<li>
-							در Payload زمان‌ها، crash_id، نسخه‌ها، stacktrace، handled، mechanism، fatal و در صورت فعال بودن Analytics
-							روی همان Core، session_id را بررسی کنید. ثبت دستی handled=true و mechanism=manual دارد. window.error و
-							unhandledrejection با handled=false و mechanism مخصوص خود می‌آیند. page_url بدون query و fragment است.
-							فیلترهای ignoreErrors و allowUrls فقط روی capture خودکار اثر دارند. برای نگاشت فایل و شمارهٔ خط،
-							source map همان build را در کنسول سرویس بارگذاری کنید.
-						</li>
-						<li>
-							در Application → IndexedDB → mbaas-crashlytics → queues، آرایهٔ reports مربوط به API Key جاری را ببینید.
-							دو خطا از یک کلاس و فریم اول در ۶۰ ثانیه تکراری‌اند. سقف ثبت پنج خطای تازه در دقیقه است.
-						</li>
-						<li>
-							گزارش non-fatal بعد از حدود یک ثانیه برای ارسال زمان‌بندی می‌شود. flush تلاش فوری برای گزارش due است و
-							backoff را دور نمی‌زند. گزارش fatal این اجرا پس از بارگذاری بعدی ارسال می‌شود. برای آزمون pagehide،
-							non-fatal ثبت کنید و پیش از ارسال زمان‌بندی‌شده صفحه را ترک کنید. در Network حداکثر یک درخواست keepalive
-							با بدنهٔ ۶۴ KiB را بررسی کنید.
-						</li>
-						<li>
-							صف تا ۲۰ گزارش، ۵ MiB و ۷۲ ساعت نگه می‌دارد. در سرریز ابتدا non-fatal قدیمی حذف می‌شود. زمینه تا ۶۴ کلید
-							(مجموع UTF-8 کلید و مقدار هر مورد حداکثر ۱۰۲۴ بایت) و ۱۰۰ log یا ۶۴ KiB نگه می‌دارد. مقدار کلید باید رشته،
-							boolean یا عدد finite باشد. متن خطا و log را پیش از ثبت از دادهٔ حساس پاک کنید.
-						</li>
-					</ul>
-				</details>
-				<details className='rounded-xl bg-surface-primary p-5 text-sm shadow-sm'>
-					<summary className='cursor-pointer font-semibold'>معنای پاسخ‌های ارسال</summary>
-					<div className='mt-3 overflow-x-auto'>
-						<table className='w-full text-right'>
-							<thead>
-								<tr>
-									<th className='p-2'>پاسخ</th>
-									<th className='p-2'>رفتار SDK</th>
-									<th className='p-2'>سناریوی شبیه‌ساز</th>
-								</tr>
-							</thead>
-							<tbody className='divide-y divide-divider/30'>
-								<tr>
-									<td className='p-2'>400</td>
-									<td className='p-2'>
-										گزارش نامعتبر حذف می‌شود. در batch، گزارش مشکل‌دار جدا و گزارش‌های سالم دوباره فرستاده می‌شوند.
-									</td>
-									<td className='p-2'>400 منفرد، batch با اندیس، batch بدون اندیس</td>
-								</tr>
-								<tr>
-									<td className='p-2'>401</td>
-									<td className='p-2'>
-										یک بار refresh توکن انجام می‌شود. در شکست، گزارش در صف می‌ماند و ارسال همان نمونه متوقف می‌شود.
-									</td>
-									<td className='p-2'>refresh موفق و ناموفق</td>
-								</tr>
-								<tr>
-									<td className='p-2'>403</td>
-									<td className='p-2'>
-										صف پاک می‌شود و ارسال همان نمونه متوقف می‌شود. code می‌تواند SERVICE_DISABLED یا QUOTA_EXCEEDED
-										باشد.
-									</td>
-									<td className='p-2'>سرویس غیرفعال و سهمیه</td>
-								</tr>
-								<tr>
-									<td className='p-2'>413</td>
-									<td className='p-2'>batch نصف می‌شود. گزارش منفرد یک بار فشرده و دوباره ارسال می‌شود.</td>
-									<td className='p-2'>تقسیم batch، فشرده‌سازی و رد دوباره</td>
-								</tr>
-								<tr>
-									<td className='p-2'>429</td>
-									<td className='p-2'>زمان تلاش مجدد در صف نگه‌داری می‌شود.</td>
-									<td className='p-2'>Retry-After و backoff</td>
-								</tr>
-								<tr>
-									<td className='p-2'>503 یا خطای شبکه</td>
-									<td className='p-2'>گزارش برای تلاش مجدد در صف می‌ماند.</td>
-									<td className='p-2'>سرویس در دسترس نیست و قطع شبکه</td>
-								</tr>
-							</tbody>
-						</table>
-					</div>
-					<p className='mt-3 leading-6'>
-						ردیف‌های شبیه‌ساز با یک API Key ساختگی، صف موقت IndexedDB و پاسخ ساختگی اجرا می‌شوند. آن‌ها انتقال واقعی به
-						backend را آزمایش نمی‌کنند. برای تأیید backend از پنل بالایی و Network مرورگر استفاده کنید.
-					</p>
-				</details>
-			</div>
-		</main>
+					<section className='grid gap-3 md:grid-cols-3' aria-label='وضعیت Crashlytics'>
+						<div className='rounded-xl border border-divider/40 bg-surface-primary p-4'>
+							<p className='text-sm text-text-secondary'>نمونهٔ SDK</p>
+							<p className='mt-1 font-medium'>{crashes ? 'آماده' : crashError || 'در حال راه‌اندازی'}</p>
+						</div>
+						<div className='rounded-xl border border-divider/40 bg-surface-primary p-4'>
+							<p className='text-sm text-text-secondary'>رضایت دریافت خطا</p>
+							<p className='mt-1 font-medium'>{enabled === null ? 'نامشخص' : enabled ? 'فعال' : 'غیرفعال'}</p>
+						</div>
+						<div className='rounded-xl border border-divider/40 bg-surface-primary p-4'>
+							<p className='text-sm text-text-secondary'>Core</p>
+							<p className='mt-1 font-medium'>
+								{!core
+									? 'API Key تنظیم نشده'
+									: initializationError
+										? 'راه‌اندازی ناموفق'
+										: isInitialized
+											? 'آماده'
+											: 'در حال راه‌اندازی'}
+							</p>
+						</div>
+					</section>
+
+					{!core && (
+						<p className='rounded-lg border border-divider/40 bg-surface-primary p-4 text-sm'>
+							برای شروع، API Key وب را در{' '}
+							<Link href='/config' className='text-primary underline'>
+								تنظیمات
+							</Link>{' '}
+							وارد کنید.
+						</p>
+					)}
+					{core && !core.isCrashlyticsConfigured() && (
+						<p role='alert' className='rounded-lg border border-divider/40 bg-surface-primary p-4 text-sm'>
+							آدرس Crashlytics در build فعلی SDK تنظیم نشده است.
+						</p>
+					)}
+					{message && (
+						<p
+							role='status'
+							aria-live='polite'
+							className='rounded-lg border border-divider/40 bg-surface-primary p-4 text-sm'
+						>
+							{message}
+						</p>
+					)}
+
+					<Section
+						title='دریافت خطا'
+						description='این کلید رضایت، دریافت خطا را موقتاً برای این API Key خاموش یا روشن می‌کند. خاموش‌کردن، صف گزارش‌ها و زمینهٔ موقت را پاک می‌کند.'
+					>
+						<div className='flex flex-wrap items-center gap-3'>
+							<Button
+								primary={enabled !== true}
+								disabled={!crashes || busy || batchRunning || enabled === true}
+								onClick={() => void toggleCollection(true)}
+							>
+								فعال‌کردن دریافت خطا
+							</Button>
+							<Button
+								disabled={!crashes || busy || batchRunning || enabled !== true}
+								onClick={() => void toggleCollection(false)}
+							>
+								غیرفعال‌کردن و پاک‌کردن صف
+							</Button>
+							<span className='text-sm text-text-secondary'>
+								وضعیت فعلی: {enabled === null ? 'در انتظار تنظیم' : enabled ? 'فعال' : 'غیرفعال'}
+							</span>
+						</div>
+					</Section>
+
+					<Section
+						title='ثبت دستی خطا'
+						description='برای خطایی که برنامه گرفته یا مدیریت کرده است، یک Error واقعی ثبت کنید. ثبت دستی handled=true است و SDK فوراً برای ارسال آن تلاش می‌کند؛ اگر ارسال نشود در صف می‌ماند.'
+					>
+						<div className='grid gap-3 sm:grid-cols-[1fr_auto]'>
+							<label className='grid gap-1 text-sm'>
+								متن خطا
+								<input
+									className='rounded-md border border-divider/50 bg-surface-primary px-3 py-2'
+									value={manualMessage}
+									maxLength={300}
+									onChange={(event) => setManualMessage(event.target.value)}
+								/>
+							</label>
+							<label className='flex items-end gap-2 pb-2 text-sm'>
+								<input type='checkbox' checked={fatal} onChange={(event) => setFatal(event.target.checked)} />
+								گزارش fatal
+							</label>
+						</div>
+						<div className='flex flex-wrap items-center gap-3'>
+							<Button
+								primary
+								disabled={unavailable || batchRunning || !manualMessage.trim()}
+								onClick={recordManualError}
+							>
+								ثبت خطای دستی
+							</Button>
+							<span className='text-xs text-text-secondary'>
+								اگر می‌خواهید حتماً در صف بماند، مرورگر را Offline کنید و سپس ثبت کنید.
+							</span>
+						</div>
+					</Section>
+
+					<Section
+						title='خطای خودکار مرورگر'
+						description='این دکمه‌ها رویداد واقعی خطای مدیریت‌نشده می‌سازند؛ فراخوانی دستی recordException ندارند و گزارش به‌صورت handled=false در صف قرار می‌گیرد. ارسال خودکار ۵ دقیقه بعد یا با رسیدن تعداد خطاهای خودکارِ منتظر به ۵ انجام می‌شود.'
+					>
+						<div className='flex flex-wrap gap-2'>
+							<Button
+								disabled={unavailable || batchRunning || !fixtureReady || !autoCapture}
+								onClick={() => void triggerAutomaticError('window')}
+							>
+								ایجاد خطای window.error
+							</Button>
+							<Button
+								disabled={unavailable || batchRunning || !fixtureReady || !autoCapture}
+								onClick={() => void triggerAutomaticError('promise')}
+							>
+								ایجاد Promise ردشده
+							</Button>
+							<Button
+								primary
+								disabled={unavailable || batchRunning || !fixtureReady || !autoCapture}
+								onClick={() => void runAutomaticBatch()}
+							>
+								ثبت تدریجی ۵ خطای یکتا
+							</Button>
+							{batchRunning && <Button onClick={stopAutomaticBatch}>توقف ({batchProgress}/۵)</Button>}
+						</div>
+						<p className='text-xs text-text-secondary'>
+							برای آزمون ارسال خودکار، مرورگر را Online نگه دارید و اجرای ۵تایی را شروع کنید؛ SDK با گزارش پنجم ارسال را
+							آغاز می‌کند. برای دیدن صفِ ۵تایی بدون پاسخ موفق سرور، مرورگر را Offline کنید. هر خطا stack یکتا دارد و
+							فاصلهٔ ۱٫۵ ثانیه‌ای زیر سقف ۱۰ گزارش در ۱۰ ثانیه است. اگر Offline بودید، پس از Online شدن flush را بزنید؛
+							خطاهایی که هنوز تلاش ارسال نداشته‌اند با flush قابل ارسال‌اند.
+						</p>
+						{!autoCapture && (
+							<p className='text-xs text-text-secondary'>
+								ثبت خودکار خاموش است؛ آن را از تنظیمات پایین صفحه روشن و صفحه را دوباره بارگذاری کنید.
+							</p>
+						)}
+						{!fixtureReady && <p className='text-xs text-text-secondary'>در حال بارگذاری ابزار تولید خطا…</p>}
+					</Section>
+
+					<Section
+						title='صف و ارسال'
+						description='صف در IndexedDB مرورگر و بین تب‌های همین دامنه مشترک است؛ ظرفیت آن ۱۰۰۰ گزارش یا ۵ MiB است و هنگام پرشدن، قدیمی‌ترین گزارش‌های non-fatal زودتر حذف می‌شوند. هر درخواست حداکثر ۲۰ گزارش دارد. flush گزارش‌های واجد شرایط را بدون انتظار برای تایمر می‌فرستد، اما فاصلهٔ retry را دور نمی‌زند.'
+					>
+						<div className='flex flex-wrap gap-2'>
+							<Button disabled={busy} onClick={() => void inspectQueue()}>
+								خواندن صف محلی
+							</Button>
+							<Button
+								disabled={unavailable}
+								onClick={() =>
+									void perform(async (sdk) => {
+										await sdk.flush();
+										setQueue(await readQueue());
+										return 'ارسال گزارش‌های مجاز بررسی شد؛ گزارش‌های در فاصلهٔ retry هنوز در صف می‌مانند.';
+									})
+								}
+							>
+								تلاش برای ارسال (flush)
+							</Button>
+							<Button disabled={busy || batchRunning} onClick={() => window.location.reload()}>
+								بارگذاری دوباره
+							</Button>
+						</div>
+						{queueError && (
+							<p role='alert' className='text-sm'>
+								{queueError}
+							</p>
+						)}
+						{queue && (
+							<div className='space-y-2 text-sm'>
+								<p>گزارش‌های صف: {queue.reports.length}</p>
+								{queue.reports.length === 0 ? (
+									<p className='text-text-secondary'>صف خالی است.</p>
+								) : (
+									<ul className='max-h-64 space-y-2 overflow-auto'>
+										{queue.reports.map(({ report, attempts, nextAttempt }) => (
+											<li key={report.crash_id} className='rounded-md border border-divider/40 p-3'>
+												<p className='font-medium'>
+													{report.exception_class}: {report.exception_message}
+												</p>
+												<p className='mt-1 text-xs text-text-secondary'>
+													<span dir='ltr'>{report.mechanism}</span> ·{' '}
+													{report.handled ? 'مدیریت‌شده' : 'خودکار/مدیریت‌نشده'} ·{' '}
+													{report.fatal ? 'fatal' : 'non-fatal'} · تلاش ارسال: {attempts}
+													{nextAttempt > 0 && ` · تلاش بعدی: ${new Date(nextAttempt).toLocaleString('fa-IR')}`}
+												</p>
+											</li>
+										))}
+									</ul>
+								)}
+							</div>
+						)}
+					</Section>
+
+					<OptionsPanel />
+					<details className='rounded-xl bg-surface-primary p-5 text-sm shadow-sm'>
+						<summary className='cursor-pointer font-semibold'>یادداشت‌های تست</summary>
+						<ul className='mt-3 list-disc space-y-2 pr-5 leading-6 text-text-secondary'>
+							<li>
+								برای مشاهدهٔ گزارش دستی در صف، مرورگر را Offline کنید، خطای دستی ثبت کنید و «خواندن صف محلی» را بزنید.
+							</li>
+							<li>
+								خطای خودکار ۵ دقیقه بعد یا به‌محض رسیدن تعداد خطاهای خودکارِ ارسال‌نشده به ۵ ارسال می‌شود؛ خطاهای منتظر
+								retry در این شمارش نیستند.
+							</li>
+							<li>
+								سرور حداکثر ۲۰ گزارش برای هر دستگاه در دقیقه می‌پذیرد؛ پس از قطعی طولانی ممکن است پاسخ 429 دریافت شود.
+								Retry-After فقط گزارش‌های همان درخواست را به تأخیر می‌اندازد و ارسال گزارش‌های دیگر را متوقف نمی‌کند.
+							</li>
+							<li>
+								ثبت خودکار خطاهای مدیریت‌نشده را از تنظیمات پایین صفحه می‌توان خاموش کرد؛ ثبت دستی همچنان مستقل است، مگر
+								رضایت دریافت خطا غیرفعال شود.
+							</li>
+							<li>درخواست واقعی سرویس را در Network بررسی کنید. پاسخ 200 یعنی سرور گزارش را پذیرفته است.</li>
+							<li>در متن خطا، log و کلیدهای سفارشی اطلاعات شخصی یا محرمانه قرار ندهید.</li>
+						</ul>
+					</details>
+				</div>
+			</main>
+		</>
 	);
 }

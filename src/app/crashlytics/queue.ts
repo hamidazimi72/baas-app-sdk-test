@@ -1,49 +1,70 @@
 import type { CrashReport } from 'baas-web-sdk';
 
-type QueueEntry = { report: CrashReport; nextAttempt: number; attempts: number; bytes: number; created: number };
-type Queue = { reports: QueueEntry[]; dropped: number };
+type QueueRecord = {
+	report: CrashReport;
+	nextAttemptAt: number;
+	attempts: number;
+	createdAt: number;
+};
 
-// The SDK creates the database and store. An inspection before first use must not create either.
-async function openQueue() {
+export type QueueEntry = {
+	report: CrashReport;
+	nextAttempt: number;
+	attempts: number;
+};
+
+export type QueueSnapshot = {
+	reports: QueueEntry[];
+	collectionEnabled: boolean;
+};
+
+const databaseName = 'mbaas-crash-reports';
+const reportsStoreName = 'reports';
+const metadataStoreName = 'metadata';
+const collectionEnabledKey = 'collection_enabled';
+
+// Read the SDK's own database without creating it when no Crashlytics instance has initialized yet.
+function openQueue() {
 	return new Promise<IDBDatabase | null>((resolve, reject) => {
-		const open = indexedDB.open('mbaas-crashlytics');
+		const request = indexedDB.open(databaseName);
 		let missing = false;
-		open.onupgradeneeded = () => {
+		request.onupgradeneeded = () => {
 			missing = true;
-			open.transaction?.abort();
+			request.transaction?.abort();
 		};
-		open.onsuccess = () => resolve(open.result);
-		open.onerror = () => (missing ? resolve(null) : reject(open.error));
+		request.onsuccess = () => resolve(request.result);
+		request.onerror = () => (missing ? resolve(null) : reject(request.error));
+		request.onblocked = () => reject(new Error('پایگاه‌دادهٔ Crashlytics در تب دیگری در حال تغییر است.'));
 	});
 }
 
-export async function readQueue(apiKey: string): Promise<Queue> {
-	const empty = { reports: [], dropped: 0 };
+export async function readQueue(): Promise<QueueSnapshot> {
 	const db = await openQueue();
-	if (!db) return empty;
+	if (!db) return { reports: [], collectionEnabled: true };
 	try {
-		return await new Promise<Queue>((resolve, reject) => {
-			const tx = db.transaction('queues', 'readonly');
-			const request = tx.objectStore('queues').get('mbaas:crashlytics:' + apiKey);
-			tx.oncomplete = () => resolve(request.result ?? empty);
-			tx.onabort = () => reject(tx.error);
-		});
-	} finally {
-		db.close();
-	}
-}
-
-// Only generated lab scopes can be removed. The live application's queue is read-only here.
-export type LabKey = `__crash_panel_fixture__:${string}`;
-export async function removeLabQueue(key: LabKey) {
-	const db = await openQueue();
-	if (!db) return;
-	try {
-		await new Promise<void>((resolve, reject) => {
-			const tx = db.transaction('queues', 'readwrite');
-			tx.objectStore('queues').delete('mbaas:crashlytics:' + key);
-			tx.oncomplete = () => resolve();
-			tx.onabort = () => reject(tx.error);
+		return await new Promise<QueueSnapshot>((resolve, reject) => {
+			const tx = db.transaction([reportsStoreName, metadataStoreName], 'readonly');
+			const reportsRequest = tx.objectStore(reportsStoreName).getAll() as IDBRequest<QueueRecord[]>;
+			const enabledRequest = tx.objectStore(metadataStoreName).get(collectionEnabledKey) as IDBRequest<
+				boolean | undefined
+			>;
+			let records: QueueRecord[] = [];
+			let collectionEnabled = true;
+			reportsRequest.onsuccess = () => {
+				records = reportsRequest.result ?? [];
+			};
+			enabledRequest.onsuccess = () => {
+				collectionEnabled = enabledRequest.result !== false;
+			};
+			tx.oncomplete = () =>
+				resolve({
+					reports: records
+						.sort((first, second) => first.createdAt - second.createdAt)
+						.map(({ report, nextAttemptAt, attempts }) => ({ report, nextAttempt: nextAttemptAt, attempts })),
+					collectionEnabled,
+				});
+			tx.onerror = () => reject(tx.error ?? new Error('خواندن صف Crashlytics ناموفق بود.'));
+			tx.onabort = () => reject(tx.error ?? new Error('خواندن صف Crashlytics لغو شد.'));
 		});
 	} finally {
 		db.close();

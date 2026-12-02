@@ -1,4 +1,4 @@
-import type { CrashlyticsConfig } from 'baas-web-sdk';
+import type { CrashlyticsSdkConfig } from 'baas-web-sdk';
 
 export const panelEnabled =
 	process.env.NODE_ENV === 'development' || process.env.NEXT_PUBLIC_CRASHLYTICS_TEST_PANEL === 'true';
@@ -8,7 +8,6 @@ export const defaults = {
 	appVersion: '1.0.0',
 	buildNumber: 'crashlytics-test',
 	autoCapture: true,
-	treatUnhandledAsFatal: false,
 	ignore: '',
 	allow: '',
 };
@@ -38,14 +37,13 @@ function patterns(input: string) {
 		});
 }
 
-export function sdkConfig(settings: Settings): CrashlyticsConfig {
+export function sdkConfig(settings: Settings): CrashlyticsSdkConfig {
 	if (!settings.appVersion.trim()) throw new Error('نسخهٔ برنامه را وارد کنید.');
 	if (settings.buildNumber.length > 50) throw new Error('شمارهٔ ساخت حداکثر ۵۰ نویسه است.');
 	return {
 		appVersion: settings.appVersion.trim(),
 		buildNumber: settings.buildNumber.trim() || undefined,
 		autoCapture: settings.autoCapture,
-		treatUnhandledAsFatal: settings.treatUnhandledAsFatal,
 		ignoreErrors: patterns(settings.ignore),
 		allowUrls: patterns(settings.allow),
 	};
