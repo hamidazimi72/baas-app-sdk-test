@@ -1,7 +1,5 @@
 import type { CrashlyticsSdkConfig } from 'baas-web-sdk';
 
-export const panelEnabled =
-	process.env.NODE_ENV === 'development' || process.env.NEXT_PUBLIC_CRASHLYTICS_TEST_PANEL === 'true';
 export const fixturePath = '/crashlytics-test.js';
 
 export const defaults = {

@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 
 import { AnalyticsSdk, AuthSdk, CoreSdk, CrashlyticsSdk, PushSdk } from 'baas-web-sdk';
 import { usePathname } from 'next/navigation';
-import { panelEnabled, readSettings, sdkConfig } from '@/app/crashlytics/settings';
+import { readSettings, sdkConfig } from '@/app/crashlytics/settings';
 
 import { MBAAS_CONFIG_CHANGED_EVENT, readMbaasConfig } from './mbaas-config-storage';
 import { installMbaasFetchProxy } from './mbaas-fetch-proxy';
@@ -67,7 +67,7 @@ export function MbaasProvider({ children }: Readonly<{ children: React.ReactNode
 	const [crashSession, setCrashSession] = useState<{ core: CoreSdk; sdk: CrashlyticsSdk } | null>(null);
 	const [crashError, setCrashError] = useState('');
 	useEffect(() => {
-		if (panelEnabled && pathname === '/crashlytics') setCrashTestStarted(true);
+		if (pathname === '/crashlytics') setCrashTestStarted(true);
 	}, [pathname]);
 
 	useEffect(() => {

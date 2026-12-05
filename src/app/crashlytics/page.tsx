@@ -4,13 +4,12 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import Script from 'next/script';
-import { notFound } from 'next/navigation';
 import type { CrashlyticsSdk } from 'baas-web-sdk';
 import { useMbaasSdk } from '@/sdk';
 import OptionsPanel from './options-panel';
 import { readQueue } from './queue';
 import type { QueueSnapshot } from './queue';
-import { fixturePath, panelEnabled, readSettings } from './settings';
+import { fixturePath, readSettings } from './settings';
 
 type BrowserCase = 'window' | 'promise';
 declare global {
@@ -101,8 +100,6 @@ export default function CrashlyticsPage() {
 			active = false;
 		};
 	}, [crashes]);
-
-	if (!panelEnabled) notFound();
 
 	const unavailable = !crashes || busy || enabled !== true;
 	async function perform(operation: (sdk: CrashlyticsSdk) => Promise<string> | string) {
