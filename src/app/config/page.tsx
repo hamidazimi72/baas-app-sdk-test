@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 
 import Link from 'next/link';
-import { ArrowLeft, Save, Settings } from 'lucide-react';
+import { ArrowLeft, Save, Settings, Trash2 } from 'lucide-react';
 
 import { PrimaryButton } from '@/components/atom/buttons';
 import { PrimaryInput } from '@/components/atom/inputs';
@@ -20,6 +20,9 @@ const fields: Array<{ key: ConfigField; label: string; placeholder: string }> = 
 export default function ConfigPage() {
 	const [config, setConfig] = useState<MbaasConfig>(getEnvironmentMbaasConfig);
 	const [saved, setSaved] = useState(false);
+	const [clearing, setClearing] = useState(false);
+	const [clearError, setClearError] = useState('');
+	const [clearRequested, setClearRequested] = useState(false);
 
 	useEffect(() => setConfig(readMbaasConfig()), []);
 
@@ -34,6 +37,34 @@ export default function ConfigPage() {
 		writeMbaasConfig(normalizedConfig);
 		setConfig(normalizedConfig);
 		setSaved(true);
+	};
+
+	const clearSiteData = async () => {
+		setClearRequested(false);
+		if (!window.isSecureContext) {
+			setClearError('برای پاک‌کردن داده‌ها، برنامه باید از طریق HTTPS یا localhost باز شود.');
+			return;
+		}
+		if (
+			!window.confirm(
+				'داده‌های ذخیره‌شده، تنظیمات، کش و کوکی‌ها پاک می‌شوند و ممکن است از حساب خارج شوید. کوکی‌های زیردامنه‌های همین دامنه نیز ممکن است پاک شوند. ادامه می‌دهید؟',
+			)
+		)
+			return;
+
+		setClearError('');
+		setClearing(true);
+		try {
+			const response = await fetch('/api/clear-site-data', { method: 'POST', cache: 'no-store' });
+			if (!response.ok) throw new Error('Clear site data request failed');
+			setConfig(readMbaasConfig());
+			setSaved(false);
+			setClearRequested(true);
+		} catch {
+			setClearError('درخواست پاک‌کردن داده‌ها انجام نشد. اتصال خود را بررسی و دوباره تلاش کنید.');
+		} finally {
+			setClearing(false);
+		}
 	};
 
 	return (
@@ -78,6 +109,32 @@ export default function ConfigPage() {
 							{saved && <p className='text-sm text-success'>تنظیمات با موفقیت در مرورگر ذخیره شد.</p>}
 						</div>
 					</form>
+
+					<div className='mt-8 space-y-3 border-t border-divider/30 pt-5'>
+						<h2 className='text-lg font-semibold text-text-primary'>داده‌های سایت</h2>
+						<p className='text-sm text-text-secondary'>
+							پاک‌کردن اطلاعات ذخیره‌شده در مرورگر، تنظیمات، کش و کوکی‌ها؛ ممکن است از حساب خارج شوید.
+						</p>
+						<PrimaryButton
+							type='button'
+							color='danger'
+							startIcon={<Trash2 size={17} />}
+							onClick={clearSiteData}
+							disabled={clearing}
+						>
+							{clearing ? 'در حال پاک‌کردن…' : 'پاک‌کردن داده‌های سایت'}
+						</PrimaryButton>
+						{clearError && (
+							<p role='alert' className='text-sm text-danger'>
+								{clearError}
+							</p>
+						)}
+						{clearRequested && (
+							<p role='status' className='text-sm text-success'>
+								درخواست پاک‌کردن داده‌ها به مرورگر ارسال شد.
+							</p>
+						)}
+					</div>
 				</section>
 			</div>
 		</main>
