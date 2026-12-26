@@ -3,8 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 
-import Link from 'next/link';
-import { ArrowLeft, Save, Settings, Trash2 } from 'lucide-react';
+import { Save, Settings, Trash2 } from 'lucide-react';
 
 import { PrimaryButton } from '@/components/atom/buttons';
 import { PrimaryInput } from '@/components/atom/inputs';
@@ -68,24 +67,18 @@ export default function ConfigPage() {
 	};
 
 	return (
-		<main className='min-h-screen bg-surface-secondary p-4 md:p-8'>
+		<main className='flex-1 bg-surface-secondary p-4 md:p-8'>
 			<div className='mx-auto max-w-lg'>
 				<section className='rounded-xl bg-surface-primary p-4 shadow-sm md:p-8'>
-					<div className='flex flex-wrap items-start justify-between gap-4'>
-						<div>
-							<div className='flex items-center gap-3'>
-								<span className='rounded-lg bg-primary/10 p-2 text-primary'>
-									<Settings size={22} />
-								</span>
-								<h1 className='text-2xl font-semibold text-text-primary'>تنظیمات وب اپلیکیشن</h1>
-							</div>
-							<p className='mt-3 text-sm text-text-secondary'>کلید API مورد استفاده SDK را وارد کنید.</p>
+					<header>
+						<div className='flex items-center gap-3'>
+							<span className='rounded-lg bg-primary/10 p-2 text-primary'>
+								<Settings size={22} />
+							</span>
+							<h1 className='text-2xl font-semibold text-text-primary'>تنظیمات</h1>
 						</div>
-						<Link href='/' className='flex items-center gap-2 text-sm text-primary hover:underline'>
-							صفحه اصلی
-							<ArrowLeft size={16} />
-						</Link>
-					</div>
+						<p className='mt-3 text-sm text-text-secondary'>کلید API مورد استفاده SDK را وارد کنید.</p>
+					</header>
 
 					<form onSubmit={submit} className='mt-8 space-y-5'>
 						<div className='grid grid-cols-1 gap-6' dir='ltr'>

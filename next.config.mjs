@@ -1,6 +1,7 @@
-/** @type {import('next').NextConfig} */
-
-// const isProd = process.env.NODE_ENV === 'production';
+const appEnv = process.env.NEXT_PUBLIC_APP_ENV ?? (process.env.NODE_ENV === 'production' ? 'PROD' : 'DEV');
+if (appEnv !== 'DEV' && appEnv !== 'PROD') {
+	throw new Error('NEXT_PUBLIC_APP_ENV must be DEV or PROD.');
+}
 
 const securityHeaders = [
 	{ key: 'X-Content-Type-Options', value: 'nosniff' },
@@ -12,7 +13,9 @@ const securityHeaders = [
 	{ key: 'X-DNS-Prefetch-Control', value: 'off' },
 ];
 
+/** @type {import('next').NextConfig} */
 const nextConfig = {
+	env: { NEXT_PUBLIC_APP_ENV: appEnv },
 	reactStrictMode: false,
 	poweredByHeader: false,
 	compiler: {

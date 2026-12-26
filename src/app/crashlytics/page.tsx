@@ -257,16 +257,10 @@ export default function CrashlyticsPage() {
 				onReady={() => setFixtureReady(true)}
 				onError={() => setMessage('فایل تولید خطای مرورگر بارگذاری نشد.')}
 			/>
-			<main className='min-h-screen bg-surface-secondary p-4 text-text-primary md:p-8'>
-				<div className='mx-auto max-w-5xl space-y-5'>
-					<header className='flex flex-wrap items-center justify-between gap-4'>
-						<div>
-							<p className='text-sm text-text-secondary'>محیط توسعهٔ SDK</p>
-							<h1 className='text-2xl font-semibold'>Crashlytics</h1>
-						</div>
-						<Link href='/' className='text-sm text-primary underline'>
-							صفحهٔ اصلی
-						</Link>
+			<main className='flex-1 bg-surface-secondary p-4 text-text-primary md:p-8'>
+				<div className='mx-auto max-w-6xl space-y-5'>
+					<header>
+						<h1 className='text-2xl font-semibold'>گزارش کرش</h1>
 					</header>
 
 					<section className='grid gap-3 md:grid-cols-3' aria-label='وضعیت Crashlytics'>

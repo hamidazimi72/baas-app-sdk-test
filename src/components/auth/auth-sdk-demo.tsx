@@ -2,8 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Dice5, Settings } from 'lucide-react';
-import Link from 'next/link';
+import { Dice5 } from 'lucide-react';
 import type { AuthSdk, CoreSdk } from 'baas-web-sdk';
 import { SHOP_EVENT_DEFINITIONS, type ShopEventName } from '@/analytics/shop/events';
 import { SHOP_EVENT_PARAMETER_DEFINITIONS, type ShopEventParameterKey } from '@/analytics/shop/event-parameters';
@@ -680,43 +679,28 @@ export function AuthSdkDemo() {
 			? Boolean((response as { success?: unknown }).success)
 			: null;
 	return (
-		<main className='min-h-screen bg-surface-secondary p-4 md:p-8'>
+		<main className='flex-1 bg-surface-secondary p-4 md:p-8'>
 			<div className='mx-auto grid max-w-6xl gap-4 lg:grid-cols-2'>
 				<section className='rounded-xl bg-surface-primary p-4 shadow-sm md:p-8'>
-					<div className='flex flex-wrap items-center justify-between gap-3'>
-						<div className='relative'>
-							<Link
-								href='/config'
-								aria-label='تنظیمات'
-								title='تنظیمات'
-								className='flex size-6 items-center justify-center rounded-lg bg-primary/10 text-primary absolute -top-3 -left-7'
+					<div className='mb-2 flex flex-wrap items-center gap-2 empty:hidden'>
+						{hasInstallationToken && (
+							<PrimaryButton
+								type='button'
+								size='sm'
+								color='danger'
+								disabled={loading || !core}
+								onClick={() => void deactivateDevice()}
 							>
-								<Settings size={16} />
-							</Link>
-							<h1 className='text-2xl font-semibold text-text-primary'>Baas SDK Test</h1>
-						</div>
-						<div className='flex flex-wrap items-center gap-2'>
-							{hasInstallationToken && (
-								<PrimaryButton
-									type='button'
-									size='sm'
-									color='danger'
-									disabled={loading || !core}
-									onClick={() => void deactivateDevice()}
-								>
-									غیرفعالسازی دستگاه
-								</PrimaryButton>
-							)}
-							{notificationPermission === 'default' && (
-								<PrimaryButton type='button' size='sm' onClick={() => void requestNotificationPermission()}>
-									فعال‌سازی اعلان‌ها
-								</PrimaryButton>
-							)}
-						</div>
+								غیرفعالسازی دستگاه
+							</PrimaryButton>
+						)}
+						{notificationPermission === 'default' && (
+							<PrimaryButton type='button' size='sm' onClick={() => void requestNotificationPermission()}>
+								فعال‌سازی اعلان‌ها
+							</PrimaryButton>
+						)}
 					</div>
-					<p className='mt-2 text-sm text-text-secondary'>
-						تست قابلیت‌های ثبت دستگاه، احراز هویت، اعلان و تحلیل‌ها در SDK
-					</p>
+					<p className='text-sm text-text-secondary'>تست قابلیت‌های ثبت دستگاه، احراز هویت، اعلان و تحلیل‌ها در SDK</p>
 					<div className='my-8 grid grid-cols-1 gap-4'>
 						<PrimarySelect
 							label='عملیات'
